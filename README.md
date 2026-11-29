@@ -1,0 +1,82 @@
+# asterisk-plc – packet loss concealment for G.711 and G.722 in Asterisk
+
+Asterisk's G.711 (A-law, µ-law) and G.722 decoders have no packet loss concealment of their own. A lost
+RTP packet simply produces no audio: when Asterisk decodes (transcoding to another codec, recording,
+voicemail, conferences), the stream gets shorter by the lost packets and has a hard cut at every loss.
+Asterisk's generic PLC (`genericplc` in `codecs.conf`) only works together with a jitter buffer and
+only for 8 kHz signed linear, so it never covers G.722 (16 kHz).
+
+This patch gives the three decoders a native PLC:
+
+* **Concealment:** the waveform substitution of Asterisk's own `main/plc.c` (SpanDSP, in the spirit of
+  ITU-T G.711 Appendix I): the pitch period of the last 20 ms is estimated, one period is repeated with
+  an overlap-add at both ends, and the substitute fades out by 2.5 % per millisecond (silent after
+  50 ms); the first packet after a loss is blended in. `codecs/plc_g7xx.h` has it for 8 and 16 kHz;
+  at 8 kHz its output is bit-identical to `main/plc.c`.
+* **Loss detection in the decoder:** from gaps in the RTP sequence number, limited by the RTP timestamp
+  (several frames per packet, ptime changes). A timestamp gap *without* a sequence gap is DTX / silence
+  suppression and is not concealed. Duplicates and late (reordered) packets are dropped. Gaps of more
+  than 100 ms are treated as an outage and not filled. Frames without RTP timing (file playback, the
+  sample frames of the translator cost calculation) are not affected. No jitter buffer is needed.
+* **Jitter buffer:** the decoders set `native_plc`, so interpolated frames of `JITTERBUFFER()` are
+  concealed as well (and not counted twice).
+* **Fix:** `g722tolin_framein()` wrote at twice the buffer offset (upstream
+  [asterisk/asterisk#2361](https://github.com/asterisk/asterisk/pull/2361)); the patch contains that fix.
+
+Changed translators: `alawtolin`, `ulawtolin` (8 kHz), `g722tolin` (8 kHz) and `g722tolin16` (16 kHz).
+Not changed: the encoders, and the direct A-law <-> µ-law translator (`codec_a_mu`).
+
+## Results
+
+Test calls through Asterisk 24.0.0 with German speech (12 s, 20 ms packets, every 10th packet dropped
+by the sender), G.722 -> A-law and A-law -> G.722:
+
+| | without the patch | with the patch |
+|---|---|---|
+| received audio (lossless call: 12.00 s) | 10.80 s – 1.2 s missing, a hard cut at every loss | 11.98 s |
+| A-law: speech frames not hit by a loss | – | median 43 dB vs. the lossless call (only the frame after a loss is blended) |
+| G.722: speech frames after a loss | – | back to 35 dB after ~7 frames (see below) |
+
+The substitute itself is not phase-exact (SNR around 0 dB against the lost original, like any waveform
+substitution); its benefit is that the stream keeps its timing and the loss is no longer a click and a
+hole.
+
+**G.722 recovery:** G.722 is ADPCM. After a lost packet the decoder's predictor and step size no longer
+match the encoder's, so the frames after a loss deviate from a lossless decoding for a while (here:
+4 dB in the first frame after the loss, 18 dB after 80 ms, 35 dB after 140 ms). An update of the
+decoder state with the re-encoded substitute (as in G.722 Appendix III/IV) was tested and gained only
+1-2 dB, at the cost of an encoder running alongside every decoder, so it is not included.
+
+## Installing the patch
+
+Asterisk 24.0.0 (other versions: the patch touches only `codec_alaw.c`, `codec_ulaw.c` and
+`codec_g722.c`). Independent of [asterisk-amr](https://github.com/gongsearch/asterisk-amr) and
+[asterisk-evs](https://github.com/gongsearch/asterisk-evs).
+
+	cd /usr/src/asterisk-24.0.0
+	git clone https://github.com/gongsearch/asterisk-plc.git
+	cp ./asterisk-plc/codecs/plc_g7xx.h ./codecs/
+	patch -p0 <./asterisk-plc/codec_plc.patch
+	make && make install
+
+If the G.722 offset fix (asterisk/asterisk#2361) is already in your Asterisk version, the
+`codec_g722.c` hunk with `outbuf.i16[pvt->samples]` is already applied; skip it (`patch -p0 -N`).
+
+## Testing
+
+* `tests/test_plc.c` – unit tests of `plc_g7xx.h`: bit-identical to `main/plc.c` at 8 kHz (300 random
+  runs with block sizes 10-40 ms and 15-55 % loss), 16 kHz behaviour (closer to the signal than silence,
+  silent after 50 ms, no clicks at the joins), and the loss detection (loss, reordering, duplicates,
+  DTX, sequence wrap-around, ptime change, outage, jitter buffer, constant sequence numbers):
+
+	sed '/^static int reload_module/,$d' <asterisk>/main/plc.c > plc_core.c
+	gcc -O1 -fsanitize=address,undefined -Itests/stub -I<asterisk>/include -Icodecs \
+	    -o test_plc tests/test_plc.c plc_core.c -lm && ./test_plc
+
+* `tests/plc_live.sh` – test calls through a running Asterisk (caller and callee from asterisk-amr's
+  `tests/`: `sip_amr_test.py` with the variants `g722`/`pcma`, `uas.py`), recordings of the callee;
+  `tests/plc_ana.py` compares them with the lossless call.
+
+## License
+
+GPL-2.0 (like Asterisk; the concealer is derived from Asterisk's `main/plc.c`), see `LICENSE`.

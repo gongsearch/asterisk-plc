@@ -1,0 +1,211 @@
+--- codecs/codec_alaw.c	(Asterisk 24.0.0)
++++ codecs/codec_alaw.c	(asterisk-plc)
+@@ -33,6 +33,7 @@
+ #include "asterisk/config.h"
+ #include "asterisk/translate.h"
+ #include "asterisk/alaw.h"
++#include "plc_g7xx.h"                 /* asterisk-plc: packet loss concealment */
+ #include "asterisk/utils.h"
+ 
+ #define BUFFER_SAMPLES   8096	/* size for the translation buffers */
+@@ -41,18 +42,39 @@
+ #include "asterisk/slin.h"
+ #include "ex_alaw.h"
+ 
+-/*! \brief decode frame into lin and fill output buffer. */
++/* asterisk-plc: decoder state for the packet loss concealment */
++struct g711_decoder_pvt {
++	struct g7xx_plc plc;
++	struct g7xx_gap gap;
++};
++
++static int alawtolin_new(struct ast_trans_pvt *pvt)
++{
++	struct g711_decoder_pvt *tmp = pvt->pvt;
++
++	g7xx_plc_init(&tmp->plc, 8000);
++	memset(&tmp->gap, 0, sizeof(tmp->gap));
++	return 0;
++}
++
++/*! \brief decode frame into lin and fill output buffer; conceals lost packets (asterisk-plc) */
+ static int alawtolin_framein(struct ast_trans_pvt *pvt, struct ast_frame *f)
+ {
+-	int i = f->samples;
++	struct g711_decoder_pvt *tmp = pvt->pvt;
+ 	unsigned char *src = f->data.ptr;
+-	int16_t *dst = pvt->outbuf.i16 + pvt->samples;
++	int16_t *dst;
++	int i;
+ 
+-	pvt->samples += i;
+-	pvt->datalen += i * 2;	/* 2 bytes/sample */
+-
+-	while (i--)
+-		*dst++ = AST_ALAW(*src++);
++	if (g7xx_plc_framein(pvt, &tmp->plc, &tmp->gap, f, 8000)) {
++		return 0;
++	}
++	dst = pvt->outbuf.i16 + pvt->samples;
++	for (i = 0; i < f->samples; i++) {
++		dst[i] = AST_ALAW(src[i]);
++	}
++	g7xx_plc_rx(&tmp->plc, dst, f->samples);
++	pvt->samples += f->samples;
++	pvt->datalen += f->samples * 2;	/* 2 bytes/sample */
+ 
+ 	return 0;
+ }
+@@ -86,7 +108,10 @@
+ 		.sample_rate = 8000,
+ 	},
+ 	.format = "slin",
++	.newpvt = alawtolin_new,
+ 	.framein = alawtolin_framein,
++	.desc_size = sizeof(struct g711_decoder_pvt),
++	.native_plc = 1,
+ 	.sample = alaw_sample,
+ 	.buffer_samples = BUFFER_SAMPLES,
+ 	.buf_size = BUFFER_SAMPLES * 2,
+--- codecs/codec_ulaw.c	(Asterisk 24.0.0)
++++ codecs/codec_ulaw.c	(asterisk-plc)
+@@ -33,6 +33,7 @@
+ #include "asterisk/config.h"
+ #include "asterisk/translate.h"
+ #include "asterisk/ulaw.h"
++#include "plc_g7xx.h"                 /* asterisk-plc: packet loss concealment */
+ #include "asterisk/utils.h"
+ 
+ #define BUFFER_SAMPLES   8096	/* size for the translation buffers */
+@@ -41,19 +42,39 @@
+ #include "asterisk/slin.h"
+ #include "ex_ulaw.h"
+ 
+-/*! \brief convert and store samples in outbuf */
++/* asterisk-plc: decoder state for the packet loss concealment */
++struct g711_decoder_pvt {
++	struct g7xx_plc plc;
++	struct g7xx_gap gap;
++};
++
++static int ulawtolin_new(struct ast_trans_pvt *pvt)
++{
++	struct g711_decoder_pvt *tmp = pvt->pvt;
++
++	g7xx_plc_init(&tmp->plc, 8000);
++	memset(&tmp->gap, 0, sizeof(tmp->gap));
++	return 0;
++}
++
++/*! \brief decode frame into lin and fill output buffer; conceals lost packets (asterisk-plc) */
+ static int ulawtolin_framein(struct ast_trans_pvt *pvt, struct ast_frame *f)
+ {
+-	int i = f->samples;
++	struct g711_decoder_pvt *tmp = pvt->pvt;
+ 	unsigned char *src = f->data.ptr;
+-	int16_t *dst = pvt->outbuf.i16 + pvt->samples;
++	int16_t *dst;
++	int i;
+ 
+-	pvt->samples += i;
+-	pvt->datalen += i * 2;	/* 2 bytes/sample */
+-
+-	/* convert and copy in outbuf */
+-	while (i--)
+-		*dst++ = AST_MULAW(*src++);
++	if (g7xx_plc_framein(pvt, &tmp->plc, &tmp->gap, f, 8000)) {
++		return 0;
++	}
++	dst = pvt->outbuf.i16 + pvt->samples;
++	for (i = 0; i < f->samples; i++) {
++		dst[i] = AST_MULAW(src[i]);
++	}
++	g7xx_plc_rx(&tmp->plc, dst, f->samples);
++	pvt->samples += f->samples;
++	pvt->datalen += f->samples * 2;	/* 2 bytes/sample */
+ 
+ 	return 0;
+ }
+@@ -91,7 +112,10 @@
+ 		.sample_rate = 8000,
+ 	},
+ 	.format = "slin",
++	.newpvt = ulawtolin_new,
+ 	.framein = ulawtolin_framein,
++	.desc_size = sizeof(struct g711_decoder_pvt),
++	.native_plc = 1,
+ 	.sample = ulaw_sample,
+ 	.buffer_samples = BUFFER_SAMPLES,
+ 	.buf_size = BUFFER_SAMPLES * 2,
+--- codecs/codec_g722.c	(Asterisk 24.0.0)
++++ codecs/codec_g722.c	(asterisk-plc)
+@@ -53,6 +53,7 @@
+ /* Sample frame data */
+ #include "asterisk/slin.h"
+ #include "ex_g722.h"
++#include "plc_g7xx.h"                 /* asterisk-plc: packet loss concealment */
+ 
+ struct g722_encoder_pvt {
+ 	g722_encode_state_t g722;
+@@ -60,6 +61,8 @@
+ 
+ struct g722_decoder_pvt {
+ 	g722_decode_state_t g722;
++	struct g7xx_plc plc;   /* asterisk-plc */
++	struct g7xx_gap gap;
+ };
+ 
+ /*! \brief init a new instance of g722_encoder_pvt. */
+@@ -87,6 +90,8 @@
+ 	struct g722_decoder_pvt *tmp = pvt->pvt;
+ 
+ 	g722_decode_init(&tmp->g722, 64000, G722_SAMPLE_RATE_8000);
++	g7xx_plc_init(&tmp->plc, 8000);
++	memset(&tmp->gap, 0, sizeof(tmp->gap));
+ 
+ 	return 0;
+ }
+@@ -96,6 +101,8 @@
+ 	struct g722_decoder_pvt *tmp = pvt->pvt;
+ 
+ 	g722_decode_init(&tmp->g722, 64000, 0);
++	g7xx_plc_init(&tmp->plc, 16000);
++	memset(&tmp->gap, 0, sizeof(tmp->gap));
+ 
+ 	return 0;
+ }
+@@ -106,11 +113,17 @@
+ 	int out_samples;
+ 	int in_samples;
+ 
++	/* asterisk-plc: conceal lost packets (and interpolated frames of a jitter buffer) */
++	if (g7xx_plc_framein(pvt, &tmp->plc, &tmp->gap, f, pvt->t->dst_codec.sample_rate)) {
++		return 0;
++	}
++
+ 	/* g722_decode expects the samples to be in the invalid samples / 2 format */
+ 	in_samples = f->samples / 2;
+ 
+-	out_samples = g722_decode(&tmp->g722, &pvt->outbuf.i16[pvt->samples * sizeof(int16_t)],
++	out_samples = g722_decode(&tmp->g722, &pvt->outbuf.i16[pvt->samples],
+ 		(uint8_t *) f->data.ptr, in_samples);
++	g7xx_plc_rx(&tmp->plc, &pvt->outbuf.i16[pvt->samples], out_samples);
+ 
+ 	pvt->samples += out_samples;
+ 
+@@ -149,6 +162,7 @@
+ 	.format = "slin",
+ 	.newpvt = g722tolin_new,	/* same for both directions */
+ 	.framein = g722tolin_framein,
++	.native_plc = 1,
+ 	.sample = g722_sample,
+ 	.desc_size = sizeof(struct g722_decoder_pvt),
+ 	.buffer_samples = BUFFER_SAMPLES / sizeof(int16_t),
+@@ -191,6 +205,7 @@
+ 	.format = "slin16",
+ 	.newpvt = g722tolin16_new,	/* same for both directions */
+ 	.framein = g722tolin_framein,
++	.native_plc = 1,
+ 	.sample = g722_sample,
+ 	.desc_size = sizeof(struct g722_decoder_pvt),
+ 	.buffer_samples = BUFFER_SAMPLES / sizeof(int16_t),
