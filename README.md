@@ -1,10 +1,47 @@
 # asterisk-plc – packet loss concealment for G.711 and G.722 in Asterisk
 
+**Native packet loss concealment for Asterisk's G.711 (A-law, µ-law) and G.722 decoders, with its own loss
+detection from the RTP sequence numbers – no jitter buffer needed.** Tested with Asterisk 24.0.0 (Debian 13,
+x86_64); GPL-2.0 like Asterisk.
+
 Asterisk's G.711 (A-law, µ-law) and G.722 decoders have no packet loss concealment of their own. A lost
 RTP packet simply produces no audio: when Asterisk decodes (transcoding to another codec, recording,
 voicemail, conferences), the stream gets shorter by the lost packets and has a hard cut at every loss.
 Asterisk's generic PLC (`genericplc` in `codecs.conf`) only works together with a jitter buffer and
 only for 8 kHz signed linear, so it never covers G.722 (16 kHz).
+
+## Part of a set
+
+Five repositories for Asterisk 24 that are used together on a production system (VoLTE and SIP trunks, DECT
+phones, softphones). Each one also works on its own.
+
+| Repository | What it adds |
+|---|---|
+| [asterisk-amr](https://github.com/gongsearch/asterisk-amr) (branch `asterisk-24`) | AMR and AMR-WB: transcoding and pass-through, the complete RFC 4867 payload format, redundancy and CMR rate adaptation |
+| [asterisk-evs](https://github.com/gongsearch/asterisk-evs) (branch `asterisk-24`) | 3GPP EVS (the VoLTE codec): transcoding and pass-through, channel-aware mode, CMR, EVS AMR-WB IO <-> AMR-WB |
+| [asterisk-opus](https://github.com/gongsearch/asterisk-opus) (branch `asterisk-24`) | open-source Opus transcoding with libopus 1.6: FEC, DRED, deep PLC, FEC adapted to the reported loss |
+| **asterisk-plc** (this repository) | packet loss concealment for G.711 and G.722 |
+| [asterisk-codec-align](https://github.com/gongsearch/asterisk-codec-align) | re-INVITEs bridged call legs to a common codec, so Asterisk does not transcode; comfort noise for DTX legs, RTCP quality samples |
+
+**Packet loss across the set:** every decoder conceals lost packets itself (no jitter buffer needed), so
+Asterisk's `genericplc` can stay off.
+
+| Codec | Recovery and concealment |
+|---|---|
+| Opus | in-band FEC of the next packet, then Deep REDundancy (DRED, up to 1 s from later packets), then the neural deep PLC of libopus; the FEC strength follows the loss the peer reports via RTCP |
+| EVS | partial copies of channel-aware mode and redundant frames (both switched on by the reported loss), then the concealment of the 3GPP decoder; comfort noise in DTX pauses |
+| AMR, AMR-WB | redundant frames (RFC 4867, switched on by the reported loss), then the concealment of the OpenCORE decoder; CMR asks the peer for a lower bit rate (against congestion) |
+| G.711, G.722 | waveform substitution in the spirit of ITU-T G.711 Appendix I, at 8 and 16 kHz |
+
+## What this repository contains
+
+| File | Purpose |
+|---|---|
+| `codec_plc.patch` | `codecs/codec_alaw.c`, `codec_ulaw.c`, `codec_g722.c`: loss detection and concealment in the decoders (plus the G.722 offset fix) |
+| `codecs/plc_g7xx.h` | the concealer for 8 and 16 kHz (at 8 kHz bit-identical to Asterisk's `main/plc.c`) |
+| `tests/` | unit tests (`test_plc.c`) and live test calls with analysis (`plc_live.sh`, `plc_ana.py`) |
+
+## Features
 
 This patch gives the three decoders a native PLC:
 
