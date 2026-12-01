@@ -13,7 +13,11 @@ only for 8 kHz signed linear, so it never covers G.722 (16 kHz).
 ## Part of a set
 
 Five repositories for Asterisk 24 that are used together on a production system (VoLTE and SIP trunks, DECT
-phones, softphones). Each one also works on its own.
+phones, softphones). Each one also works on its own; [asterisk-hd-voice](https://github.com/gongsearch/asterisk-hd-voice)
+builds, tests and installs all of them with one script.
+
+[![build](https://github.com/gongsearch/asterisk-plc/actions/workflows/build.yml/badge.svg)](https://github.com/gongsearch/asterisk-plc/actions/workflows/build.yml)
+(every push: Asterisk 24.0.0 with the whole set built and tested)
 
 | Repository | What it adds |
 |---|---|
@@ -22,6 +26,7 @@ phones, softphones). Each one also works on its own.
 | [asterisk-opus](https://github.com/gongsearch/asterisk-opus) (branch `asterisk-24`) | open-source Opus transcoding with libopus 1.6: FEC, DRED, deep PLC, FEC adapted to the reported loss |
 | **asterisk-plc** (this repository) | packet loss concealment for G.711 and G.722 |
 | [asterisk-codec-align](https://github.com/gongsearch/asterisk-codec-align) | re-INVITEs bridged call legs to a common codec, so Asterisk does not transcode; comfort noise for DTX legs, RTCP quality samples |
+| [asterisk-hd-voice](https://github.com/gongsearch/asterisk-hd-voice) | `compile.sh`: builds, tests and installs Asterisk 24 with all five |
 
 **Packet loss across the set:** every decoder conceals lost packets itself (no jitter buffer needed), so
 Asterisk's `genericplc` can stay off.
