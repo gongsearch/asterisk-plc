@@ -1,0 +1,16 @@
+asterisk-plc: the G.722 decoder offset fix, upstream as asterisk/asterisk#2361 (merged 2026-12-02 into
+master and cherry-picked to 20, 22, 23, 24). Only for Asterisk versions without it; codec_plc.patch is based
+on the fixed file. Apply it only if it is not applied yet:
+  patch -p0 -R --dry-run -s < codec_g722_offset.patch >/dev/null 2>&1 || patch -p0 < codec_g722_offset.patch
+
+--- codecs/codec_g722.c	(Asterisk 24.0.0)
++++ codecs/codec_g722.c	(asterisk/asterisk#2361)
+@@ -109,7 +109,7 @@
+ 	/* g722_decode expects the samples to be in the invalid samples / 2 format */
+ 	in_samples = f->samples / 2;
+ 
+-	out_samples = g722_decode(&tmp->g722, &pvt->outbuf.i16[pvt->samples * sizeof(int16_t)],
++	out_samples = g722_decode(&tmp->g722, &pvt->outbuf.i16[pvt->samples],
+ 		(uint8_t *) f->data.ptr, in_samples);
+ 
+ 	pvt->samples += out_samples;

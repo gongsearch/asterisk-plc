@@ -44,7 +44,8 @@ Which protection pays off at which loss was measured with ViSQOL: [measured spee
 
 | File | Purpose |
 |---|---|
-| `codec_plc.patch` | `codecs/codec_alaw.c`, `codec_ulaw.c`, `codec_g722.c`: loss detection and concealment in the decoders (plus the G.722 offset fix) |
+| `codec_plc.patch` | `codecs/codec_alaw.c`, `codec_ulaw.c`, `codec_g722.c`: loss detection and concealment in the decoders (based on the fixed `codec_g722.c`, see below) |
+| `codec_g722_offset.patch` | the G.722 decoder offset fix ([asterisk/asterisk#2361](https://github.com/asterisk/asterisk/pull/2361)), only for Asterisk versions that do not contain it yet |
 | `codecs/plc_g7xx.h` | the concealer for 8 and 16 kHz (at 8 kHz bit-identical to Asterisk's `main/plc.c`) |
 | `tests/` | unit tests (`test_plc.c`) and live test calls with analysis (`plc_live.sh`, `plc_ana.py`) |
 
@@ -64,8 +65,9 @@ This patch gives the three decoders a native PLC:
   sample frames of the translator cost calculation) are not affected. No jitter buffer is needed.
 * **Jitter buffer:** the decoders set `native_plc`, so interpolated frames of `JITTERBUFFER()` are
   concealed as well (and not counted twice).
-* **Fix:** `g722tolin_framein()` wrote at twice the buffer offset (upstream
-  [asterisk/asterisk#2361](https://github.com/asterisk/asterisk/pull/2361)); the patch contains that fix.
+* **Fix:** `g722tolin_framein()` wrote at twice the buffer offset. Fixed upstream by
+  [asterisk/asterisk#2361](https://github.com/asterisk/asterisk/pull/2361) (merged 2026-12-02, cherry-picked to
+  20, 22, 23 and 24); for older versions `codec_g722_offset.patch` carries the same one-line fix.
 
 Changed translators: `alawtolin`, `ulawtolin` (8 kHz), `g722tolin` (8 kHz) and `g722tolin16` (16 kHz).
 Not changed: the encoders, and the direct A-law <-> µ-law translator (`codec_a_mu`).
@@ -100,11 +102,14 @@ Asterisk 24.0.0 (other versions: the patch touches only `codec_alaw.c`, `codec_u
 	cd /usr/src/asterisk-24.0.0
 	git clone https://github.com/gongsearch/asterisk-plc.git
 	cp ./asterisk-plc/codecs/plc_g7xx.h ./codecs/
+	# the G.722 offset fix, only if this Asterisk version does not contain asterisk/asterisk#2361 yet
+	patch -p0 -R --dry-run -s <./asterisk-plc/codec_g722_offset.patch >/dev/null 2>&1 \
+		|| patch -p0 <./asterisk-plc/codec_g722_offset.patch
 	patch -p0 <./asterisk-plc/codec_plc.patch
 	make && make install
 
-If the G.722 offset fix (asterisk/asterisk#2361) is already in your Asterisk version, the
-`codec_g722.c` hunk with `outbuf.i16[pvt->samples]` is already applied; skip it (`patch -p0 -N`).
+`codec_plc.patch` expects the fixed `codec_g722.c`: on a version without the fix, apply
+`codec_g722_offset.patch` first (the reverse dry run above decides that; it is safe to run again).
 
 ## Testing
 

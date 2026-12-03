@@ -137,7 +137,7 @@
  	.sample = ulaw_sample,
  	.buffer_samples = BUFFER_SAMPLES,
  	.buf_size = BUFFER_SAMPLES * 2,
---- codecs/codec_g722.c	(Asterisk 24.0.0)
+--- codecs/codec_g722.c	(Asterisk 24.0.0 + asterisk/asterisk#2361)
 +++ codecs/codec_g722.c	(asterisk-plc)
 @@ -53,6 +53,7 @@
  /* Sample frame data */
@@ -186,8 +186,7 @@
  	/* g722_decode expects the samples to be in the invalid samples / 2 format */
  	in_samples = f->samples / 2;
  
--	out_samples = g722_decode(&tmp->g722, &pvt->outbuf.i16[pvt->samples * sizeof(int16_t)],
-+	out_samples = g722_decode(&tmp->g722, &pvt->outbuf.i16[pvt->samples],
+ 	out_samples = g722_decode(&tmp->g722, &pvt->outbuf.i16[pvt->samples],
  		(uint8_t *) f->data.ptr, in_samples);
 +	g7xx_plc_rx(&tmp->plc, &pvt->outbuf.i16[pvt->samples], out_samples);
  
