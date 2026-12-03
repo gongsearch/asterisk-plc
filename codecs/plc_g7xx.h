@@ -38,7 +38,8 @@ struct g7xx_plc {
 	int pitch_max;          /* shortest pitch period (200 Hz) */
 	int span;               /* AMDF correlation span (20 ms) */
 	int hist_len;           /* span + pitch_min */
-	double att;             /* attenuation per sample (2.5 % per ms) */
+	int rate_factor;        /* 1 at 8 kHz, 2 at 16 kHz. No double in this struct: it would need 8-byte alignment,
+	                         * but Asterisk places the codec state only 4-byte aligned on 32-bit ARM (SIGBUS) */
 	int missing_samples;    /* consecutive concealed samples */
 	int pitch_offset;
 	int pitch;
@@ -56,7 +57,13 @@ static inline void g7xx_plc_init(struct g7xx_plc *s, int rate)
 	s->pitch_max = 40 * r;
 	s->span = 160 * r;
 	s->hist_len = s->span + s->pitch_min;
-	s->att = 0.0025 / r;
+	s->rate_factor = r;
+}
+
+/* attenuation per sample (2.5 % per ms) */
+static inline double g7xx_att(const struct g7xx_plc *s)
+{
+	return 0.0025 / s->rate_factor;
 }
 
 static inline int16_t g7xx_fsaturate(double damp)
@@ -129,7 +136,7 @@ static inline void g7xx_plc_rx(struct g7xx_plc *s, int16_t amp[], int len)
 		if (pitch_overlap > len) {
 			pitch_overlap = len;
 		}
-		gain = 1.0 - s->missing_samples * s->att;
+		gain = 1.0 - s->missing_samples * g7xx_att(s);
 		if (gain < 0.0) {
 			gain = 0.0;
 		}
@@ -188,12 +195,12 @@ static inline void g7xx_plc_fillin(struct g7xx_plc *s, int16_t amp[], int len)
 		}
 		s->pitch_offset = i;
 	} else {
-		gain = 1.0 - s->missing_samples * s->att;
+		gain = 1.0 - s->missing_samples * g7xx_att(s);
 		i = 0;
 	}
 	for (; gain > 0.0 && i < len; i++) {
 		amp[i] = s->pitchbuf[s->pitch_offset] * gain;
-		gain -= s->att;
+		gain -= g7xx_att(s);
 		if (++s->pitch_offset >= s->pitch) {
 			s->pitch_offset = 0;
 		}
